@@ -49,3 +49,7 @@ Run this once in Supabase > SQL Editor:
 ```sql
 alter publication supabase_realtime add table public.photos;
 ```
+
+## Update 2026-12-21: view-only share links
+Run the block under "view-only share links" at the end of setup.sql once in Supabase > SQL Editor.
+Then open a site and press "Share link" (owner only).

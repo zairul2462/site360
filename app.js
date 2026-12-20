@@ -21,7 +21,9 @@ if (!cfg.url || !cfg.anonKey) {
 
 const sb = createClient(cfg.url, cfg.anonKey);
 let me = null;            // { id, email, role }
-const canEdit = () => me && (me.role === "editor" || me.role === "owner");
+let share = null;          // secret token when the page was opened with a view-only share link
+const canEdit = () => !share && me && (me.role === "editor" || me.role === "owner");
+const shareUrl = t => `${location.origin}${location.pathname}#/share/${t}`;
 
 // ---------- signed URL cache ----------
 const urlCache = new Map();
@@ -44,6 +46,7 @@ async function loadMe() {
 }
 
 function renderNav() {
+  if (share) { nav.innerHTML = `<span class="badge">View only</span>${me ? `<a class="btn ghost small" href="#/">My sites</a>` : `<a class="btn ghost small" href="#/">Team sign in</a>`}`; return; }
   if (!me) { nav.innerHTML = ""; return; }
   nav.innerHTML = `
     ${me.role === "owner" ? `<a class="btn ghost small" href="#/admin">People</a>` : ""}
@@ -139,8 +142,9 @@ async function renderSite(id) {
       <div class="search"><input id="q" placeholder="Search a place…"><button class="btn small" id="qgo">Go</button></div>
       <div id="banner" class="banner hidden"></div></div>
     <aside class="side"><div class="resizer" id="rsz" title="Drag to resize"></div>
-      <div class="hd"><a href="#/" class="muted" style="font-size:13px">← All sites</a><h2 id="sname">…</h2><small id="sinfo"></small>
+      <div class="hd">${share ? "" : `<a href="#/" class="muted" style="font-size:13px">← All sites</a>`}<h2 id="sname">…</h2><small id="sinfo"></small>
         ${canEdit() ? `<div class="row"><label class="btn small" style="margin:0">+ Upload 360 photos<input id="file" type="file" accept="image/jpeg,image/png" multiple hidden></label>
+        ${me?.role === "owner" ? `<button class="btn ghost small" id="sshare">🔗 Share link</button>` : ""}
         <button class="btn danger small" id="sdel">Delete site</button></div>` : ""}</div>
       <div class="prog" id="prog"></div>
       <div class="gallery" id="gal"></div>
@@ -160,8 +164,8 @@ async function renderSite(id) {
     e.target.addEventListener("pointermove", move); e.target.addEventListener("pointerup", up, { once: true });
   });
 
-  const { data: s, error } = await sb.from("sites").select("*").eq("id", id).single();
-  if (error) { app.innerHTML = `<div class="center err">${esc(error.message)}</div>`; return; }
+  const { data: s, error } = share ? await sharedSite() : await sb.from("sites").select("*").eq("id", id).single();
+  if (error || !s) { app.innerHTML = `<div class="center"><div class="card" style="max-width:420px">${share ? "This share link is turned off or wrong. Ask the owner for a new link." : esc(error?.message || "Not found")}</div></div>`; return; }
   site = s;
   $("#sname").textContent = s.name;
 
@@ -195,6 +199,7 @@ async function renderSite(id) {
     map.on("click", e => { if (placingId) { setLocation(placingId, e.latlng); stopPlacing(); } });
     $("#file").onchange = e => upload([...e.target.files]).finally(() => (e.target.value = ""));
     $("#sdel").onclick = deleteSite;
+    if ($("#sshare")) $("#sshare").onclick = shareDialog;
   }
   await loadPhotos(true);
   listenLive(id);
@@ -204,7 +209,7 @@ async function renderSite(id) {
 let live = null, liveT = 0;
 function listenLive(siteId) {
   if (live) { sb.removeChannel(live); live = null; }
-  if (!sb.channel) return;
+  if (!sb.channel || share) return;
   live = sb.channel("photos-" + siteId)
     .on("postgres_changes", { event: "*", schema: "public", table: "photos" }, ev => {
       const sid = ev.new?.site_id || ev.old?.site_id;
@@ -232,8 +237,45 @@ function shotTime(p) {
   if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
   return Date.parse(p.created_at) || 0;
 }
+// view-only share link: the database hands out one site and its photos for a valid token
+let sharedCache = null;
+async function sharedData() {
+  const { data, error } = await sb.rpc("shared_site", { t: share });
+  sharedCache = data; return { data, error };
+}
+async function sharedSite() { const { data, error } = await sharedData(); return { data: data?.site || null, error }; }
+async function sharedPhotos() {
+  const d = sharedCache || (await sharedData()).data; sharedCache = null;
+  return { data: d?.photos || [], error: null };
+}
+function shareDialog() {
+  const old = $("#sharedlg"); if (old) old.remove();
+  const box = document.createElement("div"); box.id = "sharedlg"; box.className = "modal";
+  const draw = () => {
+    const t = site.share_token;
+    box.innerHTML = `<div class="card"><h3 style="margin-top:0">Share "${esc(site.name)}"</h3>
+      ${t ? `<p class="muted">Anyone with this link can <b>view</b> this site: map, list and 360 photos. They cannot move, edit, upload or delete anything, and they cannot see your other sites.</p>
+        <input id="shurl" readonly value="${shareUrl(t)}">
+        <div class="row"><button class="btn small" id="shcopy">Copy link</button><button class="btn ghost small" id="shnew">Make a new link</button><button class="btn danger small" id="shoff">Turn off link</button><button class="btn ghost small" id="shclose">Close</button></div>
+        <small class="muted">"Make a new link" and "Turn off link" stop the old link from working.</small>`
+      : `<p class="muted">Make a view-only link for this site. People who open it can look around but cannot change anything. No login needed.</p>
+        <div class="row"><button class="btn small" id="shon">Create link</button><button class="btn ghost small" id="shclose">Close</button></div>`}</div>`;
+    const set = async v => {
+      const { error } = await sb.from("sites").update({ share_token: v }).eq("id", site.id);
+      if (error) return toast(/share_token/.test(error.message) ? "One-time setup needed: run the share-link SQL in Supabase (see SETUP.md)" : error.message, 6000);
+      site.share_token = v; draw(); toast(v ? "Link ready" : "Link turned off");
+    };
+    box.querySelector("#shclose").onclick = () => box.remove();
+    box.querySelector("#shon") && (box.querySelector("#shon").onclick = () => set(crypto.randomUUID()));
+    box.querySelector("#shnew") && (box.querySelector("#shnew").onclick = () => confirm("Make a new link? The old link will stop working.") && set(crypto.randomUUID()));
+    box.querySelector("#shoff") && (box.querySelector("#shoff").onclick = () => confirm("Turn off the link? People using it will lose access.") && set(null));
+    box.querySelector("#shcopy") && (box.querySelector("#shcopy").onclick = async () => { const i = box.querySelector("#shurl"); i.select();
+      try { await navigator.clipboard.writeText(i.value); } catch { document.execCommand("copy"); } toast("Link copied"); });
+  };
+  draw(); box.onclick = e => { if (e.target === box) box.remove(); }; document.body.appendChild(box);
+}
 async function loadPhotos(fit) {
-  const { data, error } = await sb.from("photos").select("*").eq("site_id", site.id).order("created_at");
+  const { data, error } = share ? await sharedPhotos() : await sb.from("photos").select("*").eq("site_id", site.id).order("created_at");
   if (error) return toast(error.message);
   photos = data.sort((a, b) => shotTime(a) - shotTime(b));
   $("#sinfo").textContent = `${site.visit_date ? new Date(site.visit_date).toLocaleDateString() + " · " : ""}${photos.length} photo${photos.length === 1 ? "" : "s"} · ${photos.filter(p => p.lat != null).length} on map`;
@@ -516,6 +558,9 @@ async function route() {
   closeViewer(); stopPlacing();
   if (live) { sb.removeChannel(live); live = null; }
   if (map) { map.remove(); map = null; }
+  const sh = /^#\/share\/([0-9a-f-]{36})$/i.exec(location.hash);
+  share = sh ? sh[1].toLowerCase() : null; renderNav();
+  if (share) return renderSite(null);
   if (!me) return renderLogin();
   if (me.role === "pending") return renderPending();
   const h = location.hash;

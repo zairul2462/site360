@@ -108,3 +108,8 @@ td select{width:auto}
 .hs span{font-size:11px;font-weight:700;color:#fff;background:rgba(0,0,0,.6);padding:1px 6px;border-radius:999px;white-space:nowrap}
 @media(max-width:700px){.v-mini{width:160px;height:150px}.v-mini-hd span{display:none}.v-edit{width:calc(100% - 190px);min-width:150px}}
 .north{width:30px;height:30px;border-radius:50%;background:#e5484d;border:2px solid #fff;color:#fff;font:800 14px/26px system-ui,Arial;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.6);pointer-events:none}
+/* share dialog */
+.modal{position:fixed;inset:0;z-index:2500;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}
+.modal .card{width:min(520px,100%)}
+.modal input{margin:6px 0 10px;font-size:13px}
+.top .badge{background:#1f4d48;color:#bff3ec}

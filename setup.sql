@@ -114,3 +114,24 @@ alter table public.photos add column if not exists start_view real not null defa
 
 -- 2026-12-21: live updates (every open page sees pin moves, edits and uploads)
 alter publication supabase_realtime add table public.photos;
+
+-- 2026-12-21: view-only share links (one secret link per site, no login)
+alter table public.sites add column if not exists share_token uuid unique;
+create or replace function public.shared_site(t uuid) returns json
+  language sql stable security definer set search_path = public as $$
+  select case when s.id is null then null else json_build_object(
+    'site', json_build_object('id', s.id, 'name', s.name, 'visit_date', s.visit_date),
+    'photos', coalesce((select json_agg(json_build_object('id', p.id, 'site_id', p.site_id, 'path', p.path, 'thumb_path', p.thumb_path,
+        'title', p.title, 'note', p.note, 'lat', p.lat, 'lng', p.lng, 'heading', p.heading, 'start_view', p.start_view,
+        'taken_at', p.taken_at, 'created_at', p.created_at) order by p.created_at) from public.photos p where p.site_id = s.id), '[]'::json))
+  end from (select null) x left join public.sites s on s.share_token = t and t is not null;
+$$;
+create or replace function public.is_shared_site(sid text) returns boolean
+  language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.sites where id::text = sid and share_token is not null);
+$$;
+grant execute on function public.shared_site(uuid) to anon, authenticated;
+grant execute on function public.is_shared_site(text) to anon, authenticated;
+drop policy if exists panos_shared_read on storage.objects;
+create policy panos_shared_read on storage.objects for select to anon
+  using (bucket_id = 'panos' and public.is_shared_site((storage.foldername(name))[1]));
