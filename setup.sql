@@ -108,3 +108,6 @@ create policy panos_update on storage.objects for update
 drop policy if exists panos_delete on storage.objects;
 create policy panos_delete on storage.objects for delete
   using (bucket_id = 'panos' and public.my_role() in ('editor','owner'));
+
+-- 2026-12-21: start view (which way a photo opens), in degrees
+alter table public.photos add column if not exists start_view real not null default 0;

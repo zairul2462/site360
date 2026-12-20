@@ -35,3 +35,10 @@ Do NOT send the **service_role** / **secret** key. That one stays private.
 - Photos are shrunk to 5760 px wide on upload (about 3–5 MB), so the free 1 GB holds about 200–300 photos.
 - A free project pauses after 7 days with no visits. Open the Supabase dashboard and click **Restore** if that happens.
 - DJI 360: export photos as 360° JPG (2:1 shape) from the DJI app, not raw files.
+
+## Update 2026-12-21: start view
+Run this once in Supabase > SQL Editor:
+
+```sql
+alter table public.photos add column if not exists start_view real not null default 0;
+```

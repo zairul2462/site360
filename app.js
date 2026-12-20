@@ -344,29 +344,31 @@ async function openViewer(id) {
   $("#v-note").textContent = p.note || "";
   const { [p.path]: url } = await signed([p.path]);
   if (!psv) {
-    psv = new Viewer({ container: "#psv", panorama: url, navbar: ["zoom", "move", "fullscreen"], defaultZoomLvl: 0, loadingTxt: "Loading 360…",
+    psv = new Viewer({ container: "#psv", panorama: url, navbar: ["zoom", "move", "fullscreen"], defaultZoomLvl: 0, loadingTxt: "Loading 360…", defaultYaw: rad(p.start_view || 0),
       plugins: [[MarkersPlugin, {}]] });
     psv.getPlugin(MarkersPlugin).addEventListener("select-marker", ({ marker }) => marker.data?.go && openViewer(marker.data.go));
     psv.addEventListener("position-updated", updateCone);
-  } else await psv.setPanorama(url, { position: { yaw: 0, pitch: 0 }, zoom: 0, transition: false });
+  } else await psv.setPanorama(url, { position: { yaw: rad(p.start_view || 0), pitch: 0 }, zoom: 0, transition: false });
   refreshNav();
   // edit panel
   const ed = $("#v-edit"); ed.classList.toggle("hidden", !canEdit());
   if (canEdit()) {
     $("#e-title").value = p.title || ""; $("#e-note").value = p.note || "";
-    $("#e-heading").value = Math.round(p.heading || 0); $("#e-hval").textContent = `${Math.round(p.heading || 0)}°`;
-    // slide = turn the camera so it looks north; markers and map cone follow; saves when you let go
-    let raf = 0;
-    $("#e-heading").oninput = e => {
-      const h = +e.target.value; p.heading = h; $("#e-hval").textContent = `${h}°`;
-      psv.rotate({ yaw: rad((360 - h) % 360), pitch: 0 });
-      cancelAnimationFrame(raf); raf = requestAnimationFrame(refreshNav);
+    // Start view slider: only turns the camera (markers stay on their spots); saved when you let go
+    const sv = Math.round(p.start_view || 0);
+    $("#e-start").value = sv; $("#e-sval").textContent = `${sv}°`;
+    $("#e-start").oninput = e => { $("#e-sval").textContent = `${e.target.value}°`; psv.rotate({ yaw: rad((+e.target.value + 360) % 360), pitch: psv.getPosition().pitch }); };
+    $("#e-start").onchange = () => saveStart(p, +$("#e-start").value);
+    $("#e-here").onclick = () => { const v = Math.round(((deg(psv.getPosition().yaw) + 180) % 360 + 360) % 360 - 180); $("#e-start").value = v; $("#e-sval").textContent = `${v}°`; saveStart(p, v); };
+    // North: only set with the button (it moves the markers and map arrows)
+    $("#e-north").textContent = `${Math.round(p.heading || 0)}°`;
+    $("#e-face").onclick = () => {
+      if (!confirm("Set NORTH to the direction you are looking at now? This moves the markers and the map arrow for this photo.")) return;
+      const yaw = deg(psv.getPosition().yaw); const h = Math.round((360 - yaw) % 360 + 360) % 360;
+      p.heading = h; $("#e-north").textContent = `${h}°`; refreshNav(); saveHeading(p);
     };
-    $("#e-heading").onchange = () => saveHeading(p);
-    $("#e-face").textContent = "I'm looking North now";
-    $("#e-face").onclick = () => { const yaw = deg(psv.getPosition().yaw); const h = Math.round((360 - yaw) % 360) % 360; $("#e-heading").value = h; $("#e-hval").textContent = `${h}°`; p.heading = h; refreshNav(); saveHeading(p); };
     $("#e-save").onclick = async () => {
-      const upd = { title: $("#e-title").value.trim() || null, note: $("#e-note").value.trim() || null, heading: +$("#e-heading").value };
+      const upd = { title: $("#e-title").value.trim() || null, note: $("#e-note").value.trim() || null };
       const { error } = await sb.from("photos").update(upd).eq("id", p.id);
       if (error) return toast(error.message);
       Object.assign(p, upd); $("#v-name").textContent = p.title || "360 photo"; $("#v-note").textContent = p.note || "";
@@ -382,6 +384,11 @@ async function openViewer(id) {
       closeViewer(); await loadPhotos(false);
     };
   }
+}
+async function saveStart(p, v) {
+  const { error } = await sb.from("photos").update({ start_view: v }).eq("id", p.id);
+  if (error) return toast(/start_view/.test(error.message) ? "One-time setup needed: run the start_view line in Supabase (see SETUP.md)" : error.message, 6000);
+  p.start_view = v; toast("Start view saved");
 }
 async function saveHeading(p) {
   const { error } = await sb.from("photos").update({ heading: p.heading }).eq("id", p.id);
