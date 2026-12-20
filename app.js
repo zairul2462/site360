@@ -126,13 +126,27 @@ async function renderSite(id) {
     <div class="mapbox"><div id="map"></div>
       <div class="search"><input id="q" placeholder="Search a place…"><button class="btn small" id="qgo">Go</button></div>
       <div id="banner" class="banner hidden"></div></div>
-    <aside class="side">
+    <aside class="side"><div class="resizer" id="rsz" title="Drag to resize"></div>
       <div class="hd"><a href="#/" class="muted" style="font-size:13px">← All sites</a><h2 id="sname">…</h2><small id="sinfo"></small>
         ${canEdit() ? `<div class="row"><label class="btn small" style="margin:0">+ Upload 360 photos<input id="file" type="file" accept="image/jpeg,image/png" multiple hidden></label>
         <button class="btn danger small" id="sdel">Delete site</button></div>` : ""}</div>
       <div class="prog" id="prog"></div>
       <div class="gallery" id="gal"></div>
     </aside></div>`;
+
+  // resizable side panel (width remembered on this device)
+  const sw = $("#sw"), saved = +localStorage.getItem("site360.side");
+  if (saved) sw.style.setProperty("--side", saved + "px");
+  $("#rsz").addEventListener("pointerdown", e => {
+    e.preventDefault(); sw.classList.add("resizing"); e.target.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const w = Math.round(Math.min(Math.max(sw.getBoundingClientRect().right - ev.clientX, 260), sw.clientWidth * 0.7));
+      sw.style.setProperty("--side", w + "px"); map?.invalidateSize();
+    };
+    const up = () => { sw.classList.remove("resizing"); e.target.removeEventListener("pointermove", move);
+      localStorage.setItem("site360.side", parseInt(sw.style.getPropertyValue("--side")) || 340); map?.invalidateSize(); };
+    e.target.addEventListener("pointermove", move); e.target.addEventListener("pointerup", up, { once: true });
+  });
 
   const { data: s, error } = await sb.from("sites").select("*").eq("id", id).single();
   if (error) { app.innerHTML = `<div class="center err">${esc(error.message)}</div>`; return; }
