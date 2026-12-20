@@ -72,7 +72,7 @@ function renderLogin(msg = "") {
   };
   $("#in").onclick = () => go(false);
   $("#up").onclick = () => go(true);
-  $("#pw").onkeydown = e => e.key === "Enter" && go(false);
+  $("#pw").onkeydown = e => { if (e.key === "Enter") go(false); };
 }
 
 function renderPending() {
@@ -156,7 +156,7 @@ async function renderSite(id) {
       if (r[0]) map.flyTo([+r[0].lat, +r[0].lon], 18); else toast("Place not found");
     } catch { toast("Search failed"); }
   };
-  $("#qgo").onclick = search; $("#q").onkeydown = e => e.key === "Enter" && search();
+  $("#qgo").onclick = search; $("#q").onkeydown = e => { if (e.key === "Enter") search(); };
 
   // drop from gallery
   const mapEl = $("#map");
@@ -225,7 +225,7 @@ function select(id) {
 function startPlacing(id) {
   placingId = id; $("#sw").classList.add("placing");
   const b = $("#banner"); b.textContent = "Tap the map where this photo was taken  ·  Esc to cancel"; b.classList.remove("hidden");
-  document.onkeydown = e => e.key === "Escape" && stopPlacing();
+  document.onkeydown = e => { if (e.key === "Escape") stopPlacing(); };
 }
 function stopPlacing() { placingId = null; $("#sw")?.classList.remove("placing"); $("#banner")?.classList.add("hidden"); document.onkeydown = null; }
 
