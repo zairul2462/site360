@@ -111,3 +111,6 @@ create policy panos_delete on storage.objects for delete
 
 -- 2026-12-21: start view (which way a photo opens), in degrees
 alter table public.photos add column if not exists start_view real not null default 0;
+
+-- 2026-12-21: live updates (every open page sees pin moves, edits and uploads)
+alter publication supabase_realtime add table public.photos;

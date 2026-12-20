@@ -197,12 +197,45 @@ async function renderSite(id) {
     $("#sdel").onclick = deleteSite;
   }
   await loadPhotos(true);
+  listenLive(id);
 }
 
+// live updates: when anyone changes a photo of this site, every open page redraws
+let live = null, liveT = 0;
+function listenLive(siteId) {
+  if (live) { sb.removeChannel(live); live = null; }
+  if (!sb.channel) return;
+  live = sb.channel("photos-" + siteId)
+    .on("postgres_changes", { event: "*", schema: "public", table: "photos" }, ev => {
+      const sid = ev.new?.site_id || ev.old?.site_id;
+      if (sid && sid !== siteId) return;
+      if (!sid && !photos.some(p => p.id === ev.old?.id)) return;
+      clearTimeout(liveT); liveT = setTimeout(applyLive, 400);
+    }).subscribe();
+}
+async function applyLive() {
+  if (!site || !map) return;
+  await loadPhotos(false);
+  if (viewing) {
+    const v = photos.find(p => p.id === viewing.id);
+    if (!v) { closeViewer(); toast("This photo was deleted"); return; }
+    viewing = v; $("#v-name").textContent = v.title || "360 photo"; $("#v-note").textContent = v.note || "";
+    $("#e-north") && ($("#e-north").textContent = `${Math.round(v.heading || 0)}°`);
+    refreshNav();
+  }
+}
+
+// order photos by when they were taken: photo time, else the time in the camera file name (DJI: _YYYYMMDD_HHMMSS_), else upload time
+function shotTime(p) {
+  if (p.taken_at) return Date.parse(p.taken_at);
+  const m = /(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(p.title || "");
+  if (m) return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  return Date.parse(p.created_at) || 0;
+}
 async function loadPhotos(fit) {
   const { data, error } = await sb.from("photos").select("*").eq("site_id", site.id).order("created_at");
   if (error) return toast(error.message);
-  photos = data;
+  photos = data.sort((a, b) => shotTime(a) - shotTime(b));
   $("#sinfo").textContent = `${site.visit_date ? new Date(site.visit_date).toLocaleDateString() + " · " : ""}${photos.length} photo${photos.length === 1 ? "" : "s"} · ${photos.filter(p => p.lat != null).length} on map`;
   drawPins(fit);
   await drawGallery();
@@ -409,11 +442,8 @@ function refreshNav() {
   // only the closest photo in each direction (max 3), so markers do not pile up
   const angGap = (x, y) => { const d = Math.abs(x - y) % 360; return d > 180 ? 360 - d : d; };
   const pick = [];
-  const limit = near.length ? Math.max(near[0].d * 1.6, 25) : 0;
+  const limit = near.length ? Math.max(near[0].d * 2.2, 25) : 0;
   for (const n of near) { if (n.d > Math.min(limit, 1000) || pick.length >= 3) break; if (pick.every(k => angGap(k.b, n.b) > 40)) pick.push(n); }
-  // always keep the previous and next photo in shooting order, so the route can be walked
-  const i = photos.indexOf(p);
-  for (const o of [photos[i - 1], photos[i + 1]]) { const n = near.find(x => x.o === o); if (n && n.d <= 1000 && !pick.includes(n)) pick.push(n); }
   $("#v-next").innerHTML = pick.map(n => `<button class="btn ghost small" data-go="${n.o.id}" title="${esc(n.o.title || "")}">${arrows[Math.round(n.b / 45) % 8]} <b>${num(n.o)}</b> · ${fmtD(n.d)}</button>`).join("");
   $("#v-next").querySelectorAll("[data-go]").forEach(b => b.onclick = () => openViewer(b.dataset.go));
   const mk = psv.getPlugin(MarkersPlugin);
@@ -484,6 +514,7 @@ async function renderAdmin() {
 // ---------- router ----------
 async function route() {
   closeViewer(); stopPlacing();
+  if (live) { sb.removeChannel(live); live = null; }
   if (map) { map.remove(); map = null; }
   if (!me) return renderLogin();
   if (me.role === "pending") return renderPending();

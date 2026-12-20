@@ -42,3 +42,10 @@ Run this once in Supabase > SQL Editor:
 ```sql
 alter table public.photos add column if not exists start_view real not null default 0;
 ```
+
+## Update 2026-12-21: live updates
+Run this once in Supabase > SQL Editor:
+
+```sql
+alter publication supabase_realtime add table public.photos;
+```
