@@ -116,9 +116,20 @@ async function renderSites() {
 // ---------- site page ----------
 let map, markers = new Map(), photos = [], site = null, placingId = null, selectedId = null;
 
+let thumbUrls = {};
+const ARROW = `<svg class="a" viewBox="0 0 40 40"><path d="M20 1.5Q21.6 1.5 22.7 3.4L26.9 10Q28 12 25.6 12H14.4Q12 12 13.1 10L17.3 3.4Q18.4 1.5 20 1.5Z"/></svg>`;
 function pinIcon(p) {
-  return L.divIcon({ className: "", iconSize: [34, 34], iconAnchor: [17, 17],
-    html: `<div class="pin ${p.id === selectedId ? "sel" : ""}"><div class="a" style="transform:rotate(${p.heading || 0}deg)"></div><div class="c"></div></div>` });
+  const n = photos.indexOf(p) + 1;
+  return L.divIcon({ className: "", iconSize: [40, 40], iconAnchor: [20, 20],
+    html: `<div class="pin ${p.id === selectedId ? "sel" : ""}" data-id="${p.id}"><div class="rot" style="transform:rotate(${p.heading || 0}deg)">${ARROW}</div><div class="c">${n}</div></div>` });
+}
+// highlight a photo on the map and in the list together
+function hl(id, on) {
+  markers.get(id)?.getElement()?.querySelector(".pin")?.classList.toggle("hl", on);
+  if (on) markers.get(id)?.setZIndexOffset(1000); else markers.get(id)?.setZIndexOffset(0);
+  const el = document.querySelector(`.ph-item[data-id="${id}"]`);
+  el?.classList.toggle("hl", on);
+  return el;
 }
 
 async function renderSite(id) {
@@ -200,8 +211,12 @@ function drawPins(fit) {
   markers.forEach(m => m.remove()); markers.clear();
   const pts = [];
   photos.filter(p => p.lat != null).forEach(p => {
-    const m = L.marker([p.lat, p.lng], { icon: pinIcon(p), draggable: canEdit(), title: p.title || "" }).addTo(map);
+    const m = L.marker([p.lat, p.lng], { icon: pinIcon(p), draggable: canEdit() }).addTo(map);
     m.on("click", () => openViewer(p.id));
+    m.bindTooltip(() => `<img src="${thumbUrls[p.thumb_path] || ""}" alt=""><span><b>${photos.indexOf(p) + 1}</b> ${esc(p.title || "")}</span>`,
+      { direction: "top", offset: [0, -20], className: "thumbtip", opacity: 1 });
+    m.on("mouseover", () => hl(p.id, true)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    m.on("mouseout", () => hl(p.id, false));
     m.on("dragend", () => setLocation(p.id, m.getLatLng(), true));
     markers.set(p.id, m); pts.push([p.lat, p.lng]);
   });
@@ -212,9 +227,10 @@ async function drawGallery() {
   const gal = $("#gal");
   if (!photos.length) { gal.innerHTML = `<p class="muted" style="padding:6px">No photos yet.${canEdit() ? " Upload your 360 JPGs above." : ""}</p>`; return; }
   const urls = await signed(photos.map(p => p.thumb_path)).catch(() => ({}));
+  thumbUrls = urls;
   gal.innerHTML = photos.map((p, i) => `
     <div class="ph-item ${canEdit() ? "drag" : ""} ${p.id === selectedId ? "sel" : ""}" data-id="${p.id}" ${canEdit() ? 'draggable="true"' : ""}>
-      <img src="${urls[p.thumb_path] || ""}" alt="" draggable="false">
+      <div class="th"><img src="${urls[p.thumb_path] || ""}" alt="" draggable="false"><span class="num ${p.lat == null ? "off" : ""}">${i + 1}</span></div>
       <div><b>${esc(p.title || `Photo ${i + 1}`)}</b>
       ${p.lat != null ? `<small>📍 on map</small>` : `<small class="no">${canEdit() ? "Drag onto the map, or tap to place" : "Not placed yet"}</small>`}
       ${canEdit() && p.lat != null ? ` <small><a href="#" data-move="${p.id}">move</a> · <a href="#" data-unpin="${p.id}">remove from map</a></small>` : ""}</div></div>`).join("");
@@ -222,6 +238,8 @@ async function drawGallery() {
     const id = el.dataset.id, p = photos.find(x => x.id === id);
     el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", id); $("#map").parentElement.insertAdjacentHTML("beforeend", `<div class="drop-hint" id="dh">Drop here to pin</div>`); });
     el.addEventListener("dragend", () => $("#dh")?.remove());
+    el.addEventListener("mouseenter", () => hl(id, true));
+    el.addEventListener("mouseleave", () => hl(id, false));
     el.onclick = e => {
       if (e.target.dataset.move) { e.preventDefault(); return startPlacing(e.target.dataset.move); }
       if (e.target.dataset.unpin) { e.preventDefault(); return unpin(e.target.dataset.unpin); }
