@@ -45,8 +45,9 @@ async function loadMe() {
   me = error ? { id: session.user.id, email: session.user.email, role: "pending" } : data;
 }
 
+document.addEventListener("click", e => { if (e.target.id === "gchange") { e.preventDefault(); localStorage.removeItem("site360.guest"); route(); } });
 function renderNav() {
-  if (share) { nav.innerHTML = `<span class="badge">View only</span>${me ? `<a class="btn ghost small" href="#/">My sites</a>` : `<a class="btn ghost small" href="#/">Team sign in</a>`}`; return; }
+  if (share) { nav.innerHTML = `<span class="badge">View only</span>${guestEmail() ? `<span class="who">${esc(guestEmail())} · <a href="#" id="gchange">change</a></span>` : ""}${me ? `<a class="btn ghost small" href="#/">My sites</a>` : `<a class="btn ghost small" href="#/">Team sign in</a>`}`; return; }
   if (!me) { nav.innerHTML = ""; return; }
   nav.innerHTML = `
     ${me.role === "owner" ? `<a class="btn ghost small" href="#/admin">People</a>` : ""}
@@ -240,8 +241,24 @@ function shotTime(p) {
 // view-only share link: the database hands out one site and its photos for a valid token
 let sharedCache = null;
 async function sharedData() {
-  const { data, error } = await sb.rpc("shared_site", { t: share });
+  const { data, error } = await sb.rpc("shared_site", { t: share, e: guestEmail() });
   sharedCache = data; return { data, error };
+}
+// guests on a share link give their email once (kept on this device); the owner sees it in the visitor log
+const guestEmail = () => localStorage.getItem("site360.guest") || "";
+function renderGuestGate(msg = "") {
+  app.innerHTML = `<div class="center"><form class="card" id="gform" style="width:min(420px,100%)">
+    <h2 style="margin-top:0">View this site</h2>
+    <p class="muted">Enter your email to view. This is view only: you can look around but not change anything.</p>
+    <label>Your email <input id="gmail" type="email" required autocomplete="email" placeholder="name@company.com"></label>
+    <button class="btn" style="margin-top:12px;width:100%">View site</button>
+    <p class="muted" style="font-size:12px;margin-bottom:0">Your email and the photos you open are shared with the site owner.</p>
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ""}</form></div>`;
+  $("#gform").onsubmit = e => {
+    e.preventDefault(); const v = $("#gmail").value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return renderGuestGate("Please enter a valid email.");
+    localStorage.setItem("site360.guest", v); renderNav(); renderSite(null);
+  };
 }
 async function sharedSite() { const { data, error } = await sharedData(); return { data: data?.site || null, error }; }
 async function sharedPhotos() {
@@ -414,6 +431,7 @@ function bearing(a, b) { const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b
 async function openViewer(id) {
   const p = photos.find(x => x.id === id); if (!p) return;
   viewing = p; select(id);
+  if (share) sb.rpc("log_share_visit", { t: share, e: guestEmail(), k: "photo", ph: p.id, ag: navigator.userAgent }).then(() => {}, () => {});
   $("#viewer").classList.remove("hidden");
   $("#v-name").textContent = p.title || "360 photo";
   $("#v-note").textContent = p.note || "";
@@ -551,6 +569,34 @@ async function renderAdmin() {
     const { error } = await sb.from("profiles").update({ role: s.value }).eq("id", s.dataset.id);
     toast(error ? error.message : "Access updated");
   });
+  renderVisitors();
+}
+
+// share-link visitor log (owner only)
+async function renderVisitors() {
+  $(".page").insertAdjacentHTML("beforeend", `<h2 style="margin-top:28px">Link visitors</h2>
+    <p class="muted">People who opened a view-only share link. Emails are typed by the visitor and are not checked.</p>
+    <div class="row"><button class="btn ghost small" id="vcsv">Download all (CSV)</button></div>
+    <div class="card" style="padding:6px 14px;overflow:auto"><table><thead><tr><th>Email</th><th>Site</th><th>Opens</th><th>Photos viewed</th><th>First visit</th><th>Last visit</th><th>Device</th></tr></thead><tbody id="vis"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody></table></div>`);
+  const { data, error } = await sb.from("share_visits").select("email,kind,photo_id,agent,created_at,site_id,sites(name)").order("created_at", { ascending: false }).limit(5000);
+  if (error) { $("#vis").innerHTML = `<tr><td colspan="7" class="muted">${/share_visits/.test(error.message) ? "Run the visitor-log SQL in Supabase first (see SETUP.md)." : esc(error.message)}</td></tr>`; return; }
+  const dev = a => !a ? "" : /iPhone|iPad/.test(a) ? "iPhone/iPad" : /Android/.test(a) ? "Android" : /Windows/.test(a) ? "Windows" : /Mac OS/.test(a) ? "Mac" : "Other";
+  const g = new Map();
+  for (const v of data) {
+    const k = v.email + "|" + v.site_id;
+    const r = g.get(k) || { email: v.email, site: v.sites?.name || "(deleted site)", opens: 0, photos: new Set(), first: v.created_at, last: v.created_at, dev: dev(v.agent) };
+    if (v.kind === "open") r.opens++; else if (v.photo_id) r.photos.add(v.photo_id);
+    if (v.created_at < r.first) r.first = v.created_at; if (v.created_at > r.last) r.last = v.created_at;
+    g.set(k, r);
+  }
+  const rows = [...g.values()].sort((a, b) => b.last.localeCompare(a.last)), dt = x => new Date(x).toLocaleString();
+  $("#vis").innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(r.email)}</td><td>${esc(r.site)}</td><td>${r.opens}</td><td>${r.photos.size}</td><td>${dt(r.first)}</td><td>${dt(r.last)}</td><td>${r.dev}</td></tr>`).join("")
+    : `<tr><td colspan="7" class="muted">No visitors yet.</td></tr>`;
+  $("#vcsv").onclick = () => {
+    const q = x => '"' + String(x ?? "").replace(/"/g, '""') + '"';
+    const csv = ["time,email,site,action,photo,device", ...data.map(v => [v.created_at, v.email, v.sites?.name, v.kind, photos.find(p => p.id === v.photo_id)?.title || v.photo_id || "", dev(v.agent)].map(q).join(","))].join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "site360-visitors.csv"; a.click();
+  };
 }
 
 // ---------- router ----------
@@ -560,7 +606,7 @@ async function route() {
   if (map) { map.remove(); map = null; }
   const sh = /^#\/share\/([0-9a-f-]{36})$/i.exec(location.hash);
   share = sh ? sh[1].toLowerCase() : null; renderNav();
-  if (share) return renderSite(null);
+  if (share) return guestEmail() ? renderSite(null) : renderGuestGate();
   if (!me) return renderLogin();
   if (me.role === "pending") return renderPending();
   const h = location.hash;

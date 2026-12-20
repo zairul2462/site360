@@ -115,22 +115,63 @@ alter table public.photos add column if not exists start_view real not null defa
 -- 2026-12-21: live updates (every open page sees pin moves, edits and uploads)
 alter publication supabase_realtime add table public.photos;
 
--- 2026-12-21: view-only share links (one secret link per site, no login)
+-- 2026-12-21: view-only share links (one secret link per site, no login; guests give an email, every visit is logged)
 alter table public.sites add column if not exists share_token uuid unique;
-create or replace function public.shared_site(t uuid) returns json
-  language sql stable security definer set search_path = public as $$
-  select case when s.id is null then null else json_build_object(
+
+create table if not exists public.share_visits (
+  id bigint generated always as identity primary key,
+  site_id uuid not null references public.sites(id) on delete cascade,
+  email text not null,
+  kind text not null default 'open',          -- 'open' = opened the link, 'photo' = opened a 360 photo
+  photo_id uuid,
+  agent text,
+  created_at timestamptz not null default now()
+);
+alter table public.share_visits enable row level security;
+drop policy if exists share_visits_read on public.share_visits;
+create policy share_visits_read on public.share_visits for select using (public.my_role() = 'owner');
+drop policy if exists share_visits_delete on public.share_visits;
+create policy share_visits_delete on public.share_visits for delete using (public.my_role() = 'owner');
+grant select, delete on public.share_visits to authenticated;
+
+-- logs one visit; only works with a live share link and an email
+create or replace function public.log_share_visit(t uuid, e text, k text default 'open', ph uuid default null, ag text default null)
+  returns uuid language plpgsql security definer set search_path = public as $$
+declare sid uuid;
+begin
+  if e is null or length(e) > 200 or e !~* '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' then return null; end if;
+  select id into sid from sites where share_token = t and t is not null;
+  if sid is null then return null; end if;
+  if k is distinct from 'photo' then k := 'open'; end if;
+  if ph is not null and not exists (select 1 from photos where id = ph and site_id = sid) then ph := null; end if;
+  insert into share_visits (site_id, email, kind, photo_id, agent) values (sid, lower(trim(e)), k, ph, left(ag, 300));
+  return sid;
+end $$;
+
+-- gives the site + photos for a live link, and logs the visit; needs an email
+drop function if exists public.shared_site(uuid);
+create or replace function public.shared_site(t uuid, e text) returns json
+  language plpgsql security definer set search_path = public as $$
+declare sid uuid;
+begin
+  sid := public.log_share_visit(t, e, 'open', null, current_setting('request.headers', true)::json->>'user-agent');
+  if sid is null then return null; end if;
+  return (select json_build_object(
     'site', json_build_object('id', s.id, 'name', s.name, 'visit_date', s.visit_date),
     'photos', coalesce((select json_agg(json_build_object('id', p.id, 'site_id', p.site_id, 'path', p.path, 'thumb_path', p.thumb_path,
         'title', p.title, 'note', p.note, 'lat', p.lat, 'lng', p.lng, 'heading', p.heading, 'start_view', p.start_view,
         'taken_at', p.taken_at, 'created_at', p.created_at) order by p.created_at) from public.photos p where p.site_id = s.id), '[]'::json))
-  end from (select null) x left join public.sites s on s.share_token = t and t is not null;
-$$;
+    from public.sites s where s.id = sid);
+end $$;
+
 create or replace function public.is_shared_site(sid text) returns boolean
   language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.sites where id::text = sid and share_token is not null);
 $$;
-grant execute on function public.shared_site(uuid) to anon, authenticated;
+revoke all on function public.log_share_visit(uuid, text, text, uuid, text) from public;
+revoke all on function public.shared_site(uuid, text) from public;
+grant execute on function public.log_share_visit(uuid, text, text, uuid, text) to anon, authenticated;
+grant execute on function public.shared_site(uuid, text) to anon, authenticated;
 grant execute on function public.is_shared_site(text) to anon, authenticated;
 drop policy if exists panos_shared_read on storage.objects;
 create policy panos_shared_read on storage.objects for select to anon
