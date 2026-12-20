@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Site360</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='46' fill='%232ec4b6'/><text x='50' y='64' font-size='40' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230d1b26'>360</text></svg>">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@photo-sphere-viewer/core@5.15.1/index.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+  "@photo-sphere-viewer/core": "https://cdn.jsdelivr.net/npm/@photo-sphere-viewer/core@5.15.1/index.module.js",
+  "@supabase/supabase-js": "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm",
+  "exifr": "https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.esm.mjs"
+} }
+</script>
+<script src="config.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="dot">360</span>Site360</a>
+  <nav id="nav"></nav>
+</header>
+<main id="app"><div class="center muted">Loading…</div></main>
+
+<div id="viewer" class="viewer hidden">
+  <div id="psv"></div>
+  <div class="v-bar">
+    <button id="v-close" class="btn ghost">✕ Close</button>
+    <div class="v-title"><b id="v-name"></b><span id="v-note"></span></div>
+    <div id="v-next" class="v-next"></div>
+  </div>
+  <div id="v-edit" class="v-edit hidden">
+    <label>Title <input id="e-title" maxlength="80"></label>
+    <label>Note <textarea id="e-note" rows="2" maxlength="500"></textarea></label>
+    <label>Facing (°) <input id="e-heading" type="range" min="0" max="359" step="1"><span id="e-hval"></span></label>
+    <div class="row">
+      <button id="e-face" class="btn ghost small" title="Use the direction you are looking at now as 'facing'">Use current view</button>
+      <button id="e-save" class="btn small">Save</button>
+      <button id="e-del" class="btn danger small">Delete photo</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
