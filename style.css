@@ -66,9 +66,8 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
 .pin .a{width:100%;height:100%;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.8))}
 .pin .a path{fill:#fff}
 .pin .c{position:absolute;inset:9px;background:var(--teal);border:2.5px solid #fff;border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.6);display:grid;place-items:center;font:700 12px/1 system-ui,Arial;color:#062421}
-.pin.sel .c{background:#f5a623}
-.pin.hl{transform:scale(1.35)}
-.pin.hl .c{background:#fff;border-color:var(--teal);box-shadow:0 0 0 4px rgba(46,196,182,.55),0 2px 8px rgba(0,0,0,.7)}
+.pin.hl{transform:scale(1.25)}
+.pin.hl .c{background:#f5a623;color:#2a1a00}
 .thumbtip{padding:4px;border-radius:10px;background:var(--ink2);border:1px solid var(--teal);color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.6)}
 .thumbtip::before{border-top-color:var(--teal)!important}
 .thumbtip img{display:block;width:200px;aspect-ratio:2/1;object-fit:cover;border-radius:7px}

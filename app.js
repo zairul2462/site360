@@ -428,7 +428,7 @@ async function saveHeading(p) {
   if (error) return toast(error.message);
   toast(`North saved (${p.heading}°)`); drawPins(false);
 }
-function closeViewer() { $("#viewer").classList.add("hidden"); viewing = null; }
+function closeViewer() { $("#viewer").classList.add("hidden"); viewing = null; document.querySelectorAll(".pin.hl, .ph-item.hl").forEach(e => e.classList.remove("hl")); }
 $("#v-close").onclick = closeViewer;
 
 // other photos as clickable markers inside the 360, + the mini map
