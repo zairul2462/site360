@@ -387,10 +387,18 @@ function refreshNav() {
   const near = p.lat == null ? [] : photos.filter(o => o.id !== p.id && o.lat != null)
     .map(o => ({ o, d: dist(p, o), b: bearing(p, o) })).sort((a, b) => a.d - b.d);
   const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
-  $("#v-next").innerHTML = near.slice(0, 4).map(n => `<button class="btn ghost small" data-go="${n.o.id}" title="${esc(n.o.title || "")}">${arrows[Math.round(n.b / 45) % 8]} <b>${num(n.o)}</b> · ${fmtD(n.d)}</button>`).join("");
+  // only the closest photo in each direction (max 3), so markers do not pile up
+  const angGap = (x, y) => { const d = Math.abs(x - y) % 360; return d > 180 ? 360 - d : d; };
+  const pick = [];
+  const limit = near.length ? Math.max(near[0].d * 1.6, 25) : 0;
+  for (const n of near) { if (n.d > Math.min(limit, 1000) || pick.length >= 3) break; if (pick.every(k => angGap(k.b, n.b) > 40)) pick.push(n); }
+  // always keep the previous and next photo in shooting order, so the route can be walked
+  const i = photos.indexOf(p);
+  for (const o of [photos[i - 1], photos[i + 1]]) { const n = near.find(x => x.o === o); if (n && n.d <= 1000 && !pick.includes(n)) pick.push(n); }
+  $("#v-next").innerHTML = pick.map(n => `<button class="btn ghost small" data-go="${n.o.id}" title="${esc(n.o.title || "")}">${arrows[Math.round(n.b / 45) % 8]} <b>${num(n.o)}</b> · ${fmtD(n.d)}</button>`).join("");
   $("#v-next").querySelectorAll("[data-go]").forEach(b => b.onclick = () => openViewer(b.dataset.go));
   const mk = psv.getPlugin(MarkersPlugin);
-  mk.setMarkers(near.filter(n => n.d <= 1000).slice(0, 15).map(n => ({
+  mk.setMarkers(pick.map(n => ({
     id: "go-" + n.o.id, data: { go: n.o.id }, anchor: "center center", size: { width: 48, height: 58 },
     position: { yaw: rad((n.b - (p.heading || 0) + 360) % 360), pitch: -Math.min(0.35, Math.max(0.05, Math.atan(1.4 / Math.max(n.d, 1)))) },
     html: `<div class="hs"><b>${num(n.o)}</b><span>${fmtD(n.d)}</span></div>`,
