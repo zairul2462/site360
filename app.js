@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { Viewer } from "@photo-sphere-viewer/core";
+import { MarkersPlugin } from "@photo-sphere-viewer/markers-plugin";
 import * as exifr from "exifr";
 
 const cfg = window.SITE360 || {};
@@ -342,14 +343,13 @@ async function openViewer(id) {
   $("#v-name").textContent = p.title || "360 photo";
   $("#v-note").textContent = p.note || "";
   const { [p.path]: url } = await signed([p.path]);
-  if (!psv) psv = new Viewer({ container: "#psv", panorama: url, navbar: ["zoom", "move", "fullscreen"], defaultZoomLvl: 0, loadingTxt: "Loading 360…" });
-  else await psv.setPanorama(url, { position: { yaw: 0, pitch: 0 }, zoom: 0, transition: false });
-  // nearby pins
-  const near = p.lat == null ? [] : photos.filter(o => o.id !== p.id && o.lat != null)
-    .map(o => ({ o, d: dist(p, o), b: bearing(p, o) })).sort((a, b) => a.d - b.d).slice(0, 4);
-  const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
-  $("#v-next").innerHTML = near.map(n => `<button class="btn ghost small" data-go="${n.o.id}">${arrows[Math.round(n.b / 45) % 8]} ${esc(n.o.title || "photo")} · ${n.d < 1000 ? Math.round(n.d) + " m" : (n.d / 1000).toFixed(1) + " km"}</button>`).join("");
-  $("#v-next").querySelectorAll("[data-go]").forEach(b => b.onclick = () => openViewer(b.dataset.go));
+  if (!psv) {
+    psv = new Viewer({ container: "#psv", panorama: url, navbar: ["zoom", "move", "fullscreen"], defaultZoomLvl: 0, loadingTxt: "Loading 360…",
+      plugins: [[MarkersPlugin, {}]] });
+    psv.getPlugin(MarkersPlugin).addEventListener("select-marker", ({ marker }) => marker.data?.go && openViewer(marker.data.go));
+    psv.addEventListener("position-updated", updateCone);
+  } else await psv.setPanorama(url, { position: { yaw: 0, pitch: 0 }, zoom: 0, transition: false });
+  refreshNav();
   // edit panel
   const ed = $("#v-edit"); ed.classList.toggle("hidden", !canEdit());
   if (canEdit()) {
@@ -363,7 +363,7 @@ async function openViewer(id) {
       const { error } = await sb.from("photos").update(upd).eq("id", p.id);
       if (error) return toast(error.message);
       Object.assign(p, upd); $("#v-name").textContent = p.title || "360 photo"; $("#v-note").textContent = p.note || "";
-      toast("Saved"); drawPins(false); drawGallery();
+      toast("Saved"); drawPins(false); drawGallery(); refreshNav();
     };
     $("#e-unpin").classList.toggle("hidden", p.lat == null);
     $("#e-unpin").onclick = async () => { await unpin(p.id); closeViewer(); };
@@ -378,6 +378,64 @@ async function openViewer(id) {
 }
 function closeViewer() { $("#viewer").classList.add("hidden"); viewing = null; }
 $("#v-close").onclick = closeViewer;
+
+// other photos as clickable markers inside the 360, + the mini map
+const num = o => photos.indexOf(o) + 1;
+const fmtD = d => d < 1000 ? Math.round(d) + " m" : (d / 1000).toFixed(1) + " km";
+function refreshNav() {
+  const p = viewing; if (!p || !psv) return;
+  const near = p.lat == null ? [] : photos.filter(o => o.id !== p.id && o.lat != null)
+    .map(o => ({ o, d: dist(p, o), b: bearing(p, o) })).sort((a, b) => a.d - b.d);
+  const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
+  $("#v-next").innerHTML = near.slice(0, 4).map(n => `<button class="btn ghost small" data-go="${n.o.id}" title="${esc(n.o.title || "")}">${arrows[Math.round(n.b / 45) % 8]} <b>${num(n.o)}</b> · ${fmtD(n.d)}</button>`).join("");
+  $("#v-next").querySelectorAll("[data-go]").forEach(b => b.onclick = () => openViewer(b.dataset.go));
+  const mk = psv.getPlugin(MarkersPlugin);
+  mk.setMarkers(near.filter(n => n.d <= 1000).slice(0, 15).map(n => ({
+    id: "go-" + n.o.id, data: { go: n.o.id }, anchor: "center center", size: { width: 48, height: 58 },
+    position: { yaw: rad((n.b - (p.heading || 0) + 360) % 360), pitch: -Math.min(0.35, Math.max(0.05, Math.atan(1.4 / Math.max(n.d, 1)))) },
+    html: `<div class="hs"><b>${num(n.o)}</b><span>${fmtD(n.d)}</span></div>`,
+    tooltip: { content: esc(n.o.title || "photo") + " · click to go", position: "top center" },
+  })));
+  drawMini();
+}
+
+let mini = null, miniLayer = null, miniZoom = 18;
+const CONE = `<svg viewBox="0 0 120 120" width="120" height="120"><defs><radialGradient id="cg" cx="60" cy="60" r="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2ec4b6" stop-opacity=".75"/><stop offset="1" stop-color="#2ec4b6" stop-opacity=".05"/></radialGradient></defs><path d="M60 60L28.5 15A55 55 0 0 1 91.5 15Z" fill="url(#cg)" stroke="#2ec4b6" stroke-opacity=".6"/></svg>`;
+function drawMini() {
+  const p = viewing; if (!p) return;
+  if (!mini) {
+    mini = L.map("mini", { zoomControl: false, attributionControl: false, maxZoom: 21 });
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 19, maxZoom: 21 }).addTo(mini);
+    miniLayer = L.layerGroup().addTo(mini);
+    mini.on("zoomend", () => (miniZoom = mini.getZoom()));
+    mini.on("click", async e => {
+      const v = viewing; if (!v || v.lat != null || !canEdit()) return;
+      await setLocation(v.id, e.latlng, true); toast("Placed on the map"); $("#e-unpin").classList.remove("hidden"); refreshNav();
+    });
+    new ResizeObserver(() => { mini.invalidateSize(); if (viewing?.lat != null) mini.panTo([viewing.lat, viewing.lng], { animate: false }); }).observe($("#mini"));
+    $("#v-mini-size").onclick = () => $("#v-mini").classList.toggle("big");
+  }
+  setTimeout(() => mini.invalidateSize(), 0);
+  miniLayer.clearLayers();
+  const others = photos.filter(o => o.id !== p.id && o.lat != null);
+  others.forEach(o => L.marker([o.lat, o.lng], { title: o.title || "", icon: L.divIcon({ className: "", iconSize: [24, 24], iconAnchor: [12, 12], html: `<div class="mpin">${num(o)}</div>` }) })
+    .on("click", () => openViewer(o.id)).addTo(miniLayer));
+  if (p.lat != null) {
+    L.marker([p.lat, p.lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: "", iconSize: [120, 120], iconAnchor: [60, 60], html: `<div class="cone" id="cone">${CONE}</div>` }) }).addTo(miniLayer);
+    const mine = L.marker([p.lat, p.lng], { draggable: canEdit(), zIndexOffset: 1000, icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="mpin cur">${num(p)}</div>` }) }).addTo(miniLayer);
+    mine.on("dragend", async () => { await setLocation(p.id, mine.getLatLng(), true); toast("New spot saved"); refreshNav(); });
+    mini.setView([p.lat, p.lng], miniZoom);
+    updateCone();
+    $("#v-mini-tip").textContent = canEdit() ? "Drag your pin to fix the spot · tap a number to go" : "Tap a number to go there";
+  } else {
+    if (others.length) mini.fitBounds(others.map(o => [o.lat, o.lng]), { padding: [20, 20], maxZoom: 18 }); else mini.setView(map.getCenter(), map.getZoom());
+    $("#v-mini-tip").textContent = canEdit() ? "Not on the map yet · tap the map to place it" : "Not on the map yet";
+  }
+}
+function updateCone() {
+  const c = document.getElementById("cone"); if (!c || !viewing || !psv) return;
+  c.style.transform = `rotate(${(viewing.heading || 0) + deg(psv.getPosition().yaw)}deg)`;
+}
 
 // ---------- admin ----------
 async function renderAdmin() {
