@@ -203,13 +203,14 @@ async function drawGallery() {
       <img src="${urls[p.thumb_path] || ""}" alt="" draggable="false">
       <div><b>${esc(p.title || `Photo ${i + 1}`)}</b>
       ${p.lat != null ? `<small>📍 on map</small>` : `<small class="no">${canEdit() ? "Drag onto the map, or tap to place" : "Not placed yet"}</small>`}
-      ${canEdit() && p.lat != null ? ` <small><a href="#" data-move="${p.id}">move</a></small>` : ""}</div></div>`).join("");
+      ${canEdit() && p.lat != null ? ` <small><a href="#" data-move="${p.id}">move</a> · <a href="#" data-unpin="${p.id}">remove from map</a></small>` : ""}</div></div>`).join("");
   gal.querySelectorAll(".ph-item").forEach(el => {
     const id = el.dataset.id, p = photos.find(x => x.id === id);
     el.addEventListener("dragstart", e => { e.dataTransfer.setData("text/plain", id); $("#map").parentElement.insertAdjacentHTML("beforeend", `<div class="drop-hint" id="dh">Drop here to pin</div>`); });
     el.addEventListener("dragend", () => $("#dh")?.remove());
     el.onclick = e => {
       if (e.target.dataset.move) { e.preventDefault(); return startPlacing(e.target.dataset.move); }
+      if (e.target.dataset.unpin) { e.preventDefault(); return unpin(e.target.dataset.unpin); }
       if (p.lat == null && canEdit()) return startPlacing(id);
       select(id); if (p.lat != null) map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 18));
       openViewer(id);
@@ -234,6 +235,15 @@ async function setLocation(id, ll, quiet) {
   if (error) return toast(error.message);
   const p = photos.find(x => x.id === id); Object.assign(p, { lat: ll.lat, lng: ll.lng });
   if (!quiet) toast("Pinned on the map");
+  drawPins(false); drawGallery();
+  $("#sinfo").textContent = $("#sinfo").textContent.replace(/\d+ on map/, `${photos.filter(p => p.lat != null).length} on map`);
+}
+
+async function unpin(id) {
+  const { error } = await sb.from("photos").update({ lat: null, lng: null }).eq("id", id);
+  if (error) return toast(error.message);
+  const p = photos.find(x => x.id === id); Object.assign(p, { lat: null, lng: null });
+  toast("Removed from the map. The photo is still in the list.");
   drawPins(false); drawGallery();
   $("#sinfo").textContent = $("#sinfo").textContent.replace(/\d+ on map/, `${photos.filter(p => p.lat != null).length} on map`);
 }
@@ -323,6 +333,8 @@ async function openViewer(id) {
       Object.assign(p, upd); $("#v-name").textContent = p.title || "360 photo"; $("#v-note").textContent = p.note || "";
       toast("Saved"); drawPins(false); drawGallery();
     };
+    $("#e-unpin").classList.toggle("hidden", p.lat == null);
+    $("#e-unpin").onclick = async () => { await unpin(p.id); closeViewer(); };
     $("#e-del").onclick = async () => {
       if (!confirm("Delete this photo for everyone?")) return;
       await sb.storage.from(BUCKET).remove([p.path, p.thumb_path]);
