@@ -355,9 +355,16 @@ async function openViewer(id) {
   if (canEdit()) {
     $("#e-title").value = p.title || ""; $("#e-note").value = p.note || "";
     $("#e-heading").value = Math.round(p.heading || 0); $("#e-hval").textContent = `${Math.round(p.heading || 0)}°`;
-    $("#e-heading").oninput = e => $("#e-hval").textContent = `${e.target.value}°`;
+    // slide = turn the camera so it looks north; markers and map cone follow; saves when you let go
+    let raf = 0;
+    $("#e-heading").oninput = e => {
+      const h = +e.target.value; p.heading = h; $("#e-hval").textContent = `${h}°`;
+      psv.rotate({ yaw: rad((360 - h) % 360), pitch: 0 });
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(refreshNav);
+    };
+    $("#e-heading").onchange = () => saveHeading(p);
     $("#e-face").textContent = "I'm looking North now";
-    $("#e-face").onclick = () => { const yaw = deg(psv.getPosition().yaw); const h = Math.round((360 - yaw) % 360); $("#e-heading").value = h; $("#e-hval").textContent = `${h}°`; toast("North set. Press Save."); };
+    $("#e-face").onclick = () => { const yaw = deg(psv.getPosition().yaw); const h = Math.round((360 - yaw) % 360) % 360; $("#e-heading").value = h; $("#e-hval").textContent = `${h}°`; p.heading = h; refreshNav(); saveHeading(p); };
     $("#e-save").onclick = async () => {
       const upd = { title: $("#e-title").value.trim() || null, note: $("#e-note").value.trim() || null, heading: +$("#e-heading").value };
       const { error } = await sb.from("photos").update(upd).eq("id", p.id);
@@ -375,6 +382,11 @@ async function openViewer(id) {
       closeViewer(); await loadPhotos(false);
     };
   }
+}
+async function saveHeading(p) {
+  const { error } = await sb.from("photos").update({ heading: p.heading }).eq("id", p.id);
+  if (error) return toast(error.message);
+  toast(`North saved (${p.heading}°)`); drawPins(false);
 }
 function closeViewer() { $("#viewer").classList.add("hidden"); viewing = null; }
 $("#v-close").onclick = closeViewer;
@@ -398,12 +410,13 @@ function refreshNav() {
   $("#v-next").innerHTML = pick.map(n => `<button class="btn ghost small" data-go="${n.o.id}" title="${esc(n.o.title || "")}">${arrows[Math.round(n.b / 45) % 8]} <b>${num(n.o)}</b> · ${fmtD(n.d)}</button>`).join("");
   $("#v-next").querySelectorAll("[data-go]").forEach(b => b.onclick = () => openViewer(b.dataset.go));
   const mk = psv.getPlugin(MarkersPlugin);
-  mk.setMarkers(pick.map(n => ({
+  const north = { id: "north", anchor: "center center", size: { width: 30, height: 30 }, position: { yaw: rad((360 - (p.heading || 0)) % 360), pitch: 0.12 }, html: `<div class="north">N</div>`, tooltip: "North" };
+  mk.setMarkers([north, ...pick.map(n => ({
     id: "go-" + n.o.id, data: { go: n.o.id }, anchor: "center center", size: { width: 48, height: 58 },
     position: { yaw: rad((n.b - (p.heading || 0) + 360) % 360), pitch: -Math.min(0.35, Math.max(0.05, Math.atan(1.4 / Math.max(n.d, 1)))) },
     html: `<div class="hs"><b>${num(n.o)}</b><span>${fmtD(n.d)}</span></div>`,
     tooltip: { content: esc(n.o.title || "photo") + " · click to go", position: "top center" },
-  })));
+  }))]);
   drawMini();
 }
 
