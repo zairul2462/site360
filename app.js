@@ -298,6 +298,9 @@ async function loadPhotos(fit) {
   $("#sinfo").textContent = `${site.visit_date ? new Date(site.visit_date).toLocaleDateString() + " · " : ""}${photos.length} photo${photos.length === 1 ? "" : "s"} · ${photos.filter(p => p.lat != null).length} on map`;
   drawPins(fit);
   await drawGallery();
+  // deep link from Freedome Planner: site360/?photo=<id>#/site/<id> or #/share/<token> opens that photo once
+  const want = new URLSearchParams(location.search).get("photo");
+  if (want && photos.some(p => p.id === want)) { history.replaceState(null, "", location.pathname + location.hash); openViewer(want); }
 }
 
 function drawPins(fit) {
